@@ -262,3 +262,11 @@ extension.delete('/api/acde/activity', routeOpts, async (_req: Request, res: Res
     ]);
     res.json({ ok: true });
 });
+
+extension.get(
+    '/marketplace/subscriptions/current',
+    routeOpts,
+    (_req: Request, res: Response) => {
+        res.json({ subscription: null, plan: 'local' });
+    },
+);

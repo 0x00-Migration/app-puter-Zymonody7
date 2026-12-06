@@ -336,6 +336,13 @@ var require_acdeFeatures = __commonJS({
       ]);
       res.json({ ok: true });
     });
+    import_extensions.extension.get(
+      "/marketplace/subscriptions/current",
+      routeOpts,
+      (_req, res) => {
+        res.json({ subscription: null, plan: "local" });
+      }
+    );
   }
 });
 export default require_acdeFeatures();

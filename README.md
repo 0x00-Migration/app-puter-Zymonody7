@@ -46,7 +46,7 @@ Personal cloud desktop and file workspace migrated from [HeyPuter/puter](https:/
 
 - **Core Puter Backend (`server.ts`)**: Express + Socket.IO server (`PuterServer`) serving the Puter GUI, authentication/session endpoints, virtual filesystem (`fsentries`), local S3 object store (`/_acde_s3`), KV/DynamoDB emulation, and real-time file sync events.
 - **Bundled Extensions (`extensions-dist/`)**:
-  - `acdeFeatures.js` — `/api/acde/search`, `/api/acde/storage-summary`, `/api/acde/activity`
+  - `acdeFeatures.js` — `/api/acde/search`, `/api/acde/storage-summary`, `/api/acde/activity`, `/marketplace/subscriptions/current`
   - `metering.js`, `serverInfo.js`, `installedApps.js`, `useremailrx/index.js`, `workerSandbox.js`, `appTelemetry.js`, `thumbnails.js`, `whoami.js`, `aiModelMonitor.js`
 
 ---
@@ -157,5 +157,5 @@ End-to-end test suite: [`e2e/puter.e2e.ts`](./e2e/puter.e2e.ts).
 ## Known Limitations
 
 - **External Cloud AI & Media Services**: Third-party AI providers (OpenAI, Anthropic, Gemini, Mistral, Groq, etc.), Ollama (when not running locally on `127.0.0.1:11434`), AWS Polly/Textract, SMTP email sending, and Prelude SMS phone verification are unconfigured by default in offline/local Dopame OS mode.
-- **No Network in Embedded `acde-frame` Iframes**: External third-party web apps or browser-iframe apps that require fetching external URLs over HTTP inside `acde-frame` are blocked by the Dopame OS iframe network policy; the built-in Text Editor was adapted to run natively inside Puter's `UIWindow` to work seamlessly offline.
+- **Offline Remote Cloud Apps & `acde-frame` Policy**: External third-party web apps and remote `*.puter.com` cloud apps cannot fetch external URLs inside Dopame OS's `acde-frame`. [`src/gui/src/helpers/launchApp.js`](./src/gui/src/helpers/launchApp.js) intercepts cross-origin/remote apps so they never render a failing fullscreen `Failed to fetch` iframe: text/code apps (`editor`, `code`, `notepad`) launch the native in-window Text Editor, `viewer` opens a local image viewer (`<img>`), `player`/`music` opens a local `<audio>`/`<video>` player, `Open Desktop` opens a floating local Explorer window, and unbundled remote cloud apps (`PDF`, `Camera`, `Recorder`, etc.) open a clean non-maximized offline status panel with Download/Open-in-Files actions and a **Close** button.
 - **Optional `sharp` Resizing**: When `sharp` native binaries are unavailable on the host, Puter logs `sharp not available — icon resizing disabled` and skips image thumbnail resizing without affecting file management or editing.

@@ -21,7 +21,16 @@ import path from '../lib/path.js';
 import { PROCESS_IPC_ATTACHED, PROCESS_RUNNING, PortalProcess, PseudoProcess } from '../definitions.js';
 import UIWindow from '../UI/UIWindow.js';
 import { getBuiltinEditorHtml, mountBuiltinEditor } from '../UI/BuiltinEditor.js';
+import {
+    getBuiltinPlayerHtml,
+    getBuiltinViewerHtml,
+    getOfflineAppNoticeHtml,
+    mountBuiltinPlayer,
+    mountBuiltinViewer,
+    mountOfflineAppNotice,
+} from '../UI/BuiltinApps.js';
 import UIAlert from '../UI/UIAlert.js';
+import { focusExistingAppWindow } from './focusAppWindow.js';
 import { starts_hidden } from './startsHidden.js';
 import { append_signed_item_params } from './appendSignedItemParams.js';
 import { expand_home_path } from './expandHomePath.js';
@@ -71,17 +80,64 @@ const endLaunchTransaction = (transaction, outcome) => {
     }
 };
 
+const NATIVE_APP_TITLES = {
+    editor: 'Text Editor',
+    code: 'Code Editor',
+    notepad: 'Notepad',
+    viewer: 'Viewer',
+    player: 'Player',
+    music: 'Music Player',
+    'music-player': 'Music Player',
+};
+
+const classifyNativeAppKind = (appName, appInfo, iframeUrl) => {
+    const name = String(appName ?? appInfo?.name ?? '').trim().toLowerCase();
+    const rawIndexUrl = String(appInfo?.index_url ?? '');
+    const isBuiltinUrl = rawIndexUrl.startsWith(BUILTIN_PREFIX);
+    const builtinSlug = isBuiltinUrl
+        ? rawIndexUrl.slice(BUILTIN_PREFIX.length).replace(/^\/+/, '').split('/')[0].toLowerCase()
+        : '';
+    const isBundledBuiltin = isBuiltinUrl && (builtinSlug === 'editor' || builtinSlug === 'dev-center');
+    const currentOrigin = typeof window !== 'undefined' ? window.location?.origin : undefined;
+    const isSameOrigin = !!currentOrigin && iframeUrl.origin === currentOrigin;
+    const isPuterCloudHost =
+        iframeUrl.hostname === 'puter.com' ||
+        iframeUrl.hostname.endsWith('.puter.com') ||
+        rawIndexUrl.includes('.puter.com');
+
+    if (
+        name === 'editor' ||
+        name === 'code' ||
+        name === 'notepad' ||
+        builtinSlug === 'editor'
+    ) {
+        return { kind: 'editor', isBuiltinUrl, isPuterCloudHost, isBundledBuiltin };
+    }
+    if ( name === 'viewer' ) {
+        return { kind: 'viewer', isBuiltinUrl, isPuterCloudHost, isBundledBuiltin };
+    }
+    if ( name === 'player' || name === 'music' || name === 'music-player' ) {
+        return { kind: 'player', isBuiltinUrl, isPuterCloudHost, isBundledBuiltin };
+    }
+    if ( !isSameOrigin || isPuterCloudHost || (isBuiltinUrl && !isBundledBuiltin) ) {
+        return { kind: 'offline-cloud', isBuiltinUrl, isPuterCloudHost, isBundledBuiltin };
+    }
+    return { kind: null, isBuiltinUrl, isPuterCloudHost, isBundledBuiltin };
+};
+
 /**
  * Moves the app to the front of the recent apps and records the open with
  * the server (`/rao`).
  */
 const record_app_open = (app_info) => {
+    const appUid = app_info?.uid ?? app_info?.uuid;
+    if ( !appUid ) return;
     window.launch_apps.recent.unshift(app_info);
     // dedupe by name, then cap at window.launch_recent_apps_count
     window.launch_apps.recent = [...new Map(window.launch_apps.recent.map(v => [v.name, v])).values()];
     window.launch_apps.recent = window.launch_apps.recent.slice(0, window.launch_recent_apps_count);
 
-    reportAppOpen({ appUid: app_info.uid ?? app_info.uuid, socketId: window.socket?.id });
+    reportAppOpen({ appUid, socketId: window.socket?.id });
 };
 
 /** The `puter.item.*` params held back from a tab's URL, or null when none. */
@@ -153,7 +209,20 @@ const runLaunch = async (options) => {
     }
     else
     {
-        app_info = await puter.apps.get(options.name, { icon_size: 64 });
+        try {
+            app_info = await puter.apps.get(options.name, { icon_size: 64 });
+        } catch ( err ) {
+            const normalizedName = String(options.name ?? '').trim().toLowerCase();
+            if ( NATIVE_APP_TITLES[normalizedName] ) {
+                app_info = {
+                    name: normalizedName,
+                    title: NATIVE_APP_TITLES[normalizedName],
+                    index_url: `${BUILTIN_PREFIX}${normalizedName}`,
+                };
+            } else {
+                throw err;
+            }
+        }
     }
 
     // For backward compatibility reasons we need to make sure that both `uuid` and `uid` are set
@@ -165,7 +234,7 @@ const runLaunch = async (options) => {
         options.newTab.close();
         options.newTab = undefined;
     }
-    const newTab = options.newTab;
+    let newTab = options.newTab;
 
     // If no `options.name` is provided, use the app name from the app_info
     options.name = options.name ?? app_info.name;
@@ -319,7 +388,7 @@ const runLaunch = async (options) => {
             options.file_path = entry?.path;
             options.file_uid = entry?.uid;
         }
-        if ( target ) {
+        if ( target && app_info.uuid ) {
             try {
                 const signed = await puter.fs.sign(app_info.uuid, { ...target, action: 'write' });
                 // A path the user can't reach comes back as an empty signature
@@ -416,6 +485,51 @@ const runLaunch = async (options) => {
     // All other apps
     //------------------------------------
     else {
+        //-----------------------------------
+        // iframe_url & native/offline classification
+        //-----------------------------------
+        const iframe_url = appLaunchUrl({
+            app: app_info,
+            name: options.name,
+            appInstanceID: uuid,
+            guiOrigin: window.gui_origin,
+            appDomain: window.app_domain,
+        });
+
+        const {
+            kind: nativeAppKind,
+            isBuiltinUrl,
+            isPuterCloudHost,
+        } = classifyNativeAppKind(options.name, app_info, iframe_url);
+        const isDopameRuntime =
+            typeof window !== 'undefined' &&
+            (typeof window.__acdeOpenNewWindow === 'function' || window.location?.hostname === 'acde.local');
+        const shouldForceInPage =
+            nativeAppKind === 'editor' ||
+            nativeAppKind === 'viewer' ||
+            nativeAppKind === 'player' ||
+            (nativeAppKind === 'offline-cloud' && (isPuterCloudHost || isBuiltinUrl || isDopameRuntime));
+
+        if ( newTab && shouldForceInPage ) {
+            newTab.close();
+            newTab = undefined;
+            if ( typeof $ === 'function' && focusExistingAppWindow(options.name) ) {
+                endLaunchTransaction(transaction, 'focused-existing');
+                return {
+                    launchResult: {
+                        launched: true,
+                        requestedAppName,
+                        openedAppName: options.name,
+                        appInstanceID: null,
+                        appUid: app_info.uid ?? app_info.uuid ?? null,
+                        redirectedToFallback: privateLaunchRedirectDepth > 0,
+                        deniedPrivateAccess: false,
+                        privateAccess: privateAccessDecision ?? undefined,
+                    },
+                };
+            }
+        }
+
         // A new tab is outside the desktop: no process for it to track.
         if ( ! newTab ) {
             process = new PortalProcess({
@@ -430,17 +544,6 @@ const runLaunch = async (options) => {
             const svc_process = globalThis.services.get('process');
             svc_process.register(process);
         }
-
-        //-----------------------------------
-        // iframe_url
-        //-----------------------------------
-        const iframe_url = appLaunchUrl({
-            app: app_info,
-            name: options.name,
-            appInstanceID: uuid,
-            guiOrigin: window.gui_origin,
-            appDomain: window.app_domain,
-        });
 
         // add parent_app_instance_id to URL
         if ( options.parent_instance_id ) {
@@ -501,6 +604,10 @@ const runLaunch = async (options) => {
             }
         } else if ( options.token ) {
             launch_token = options.token;
+        } else if ( nativeAppKind && !newTab ) {
+            // Native in-window UIs and offline panels run inside Puter's own
+            // DOM and do not load an external iframe needing a scoped token.
+            launch_token = null;
         } else {
             tokenResult = await fetchUserAppTokenForLaunch({ appUid: launch_app_uid });
             launch_token = tokenResult?.token ?? null;
@@ -515,7 +622,7 @@ const runLaunch = async (options) => {
             if ( is_godmode ) {
                 iframe_url.searchParams.append('puter.auth.username', window.user.username);
             }
-        } else {
+        } else if ( !(nativeAppKind && !newTab) ) {
             console.error('App launch blocked because app token could not be acquired', {
                 appName: app_info?.name ?? options?.name,
                 appUid: app_info?.uid ?? app_info?.uuid,
@@ -701,17 +808,61 @@ const runLaunch = async (options) => {
             custom_path = options.custom_path;
         }
 
-        const isBuiltinEditor =
-            options.name === 'editor' ||
-            app_info?.index_url === `${BUILTIN_PREFIX}editor`;
+        let center_window = false;
+        if ( nativeAppKind === 'offline-cloud' || nativeAppKind === 'viewer' || nativeAppKind === 'player' ) {
+            // Never let maximize_on_start or dashboard full-tab defaults trap the
+            // user inside an offline notice or unbundled remote app panel.
+            options.maximized = false;
+            options.is_fullpage = false;
+            update_window_url = false;
+            has_head = true;
+            center_window = true;
+            top = undefined;
+            left = undefined;
+            if ( nativeAppKind === 'viewer' ) {
+                window_width = 760;
+                window_height = 540;
+            } else if ( nativeAppKind === 'player' ) {
+                window_width = 580;
+                window_height = 420;
+            } else {
+                window_width = 500;
+                window_height = 350;
+            }
+        }
+
+        const nativeFilePath = options.file_path ?? file_signature?.path ?? null;
+        const resolvedIcon = typeof icon === 'string' ? icon : icon?.image;
+        let nativeBodyContent;
+        if ( nativeAppKind === 'editor' ) {
+            nativeBodyContent = getBuiltinEditorHtml(uuid);
+        } else if ( nativeAppKind === 'viewer' ) {
+            nativeBodyContent = getBuiltinViewerHtml(uuid);
+        } else if ( nativeAppKind === 'player' ) {
+            nativeBodyContent = getBuiltinPlayerHtml(uuid);
+        } else if ( nativeAppKind === 'offline-cloud' ) {
+            let remoteHost = iframe_url.hostname;
+            try {
+                if ( app_info?.index_url ) {
+                    remoteHost = new URL(app_info.index_url).hostname;
+                }
+            } catch { /* keep iframe_url.hostname */ }
+            nativeBodyContent = getOfflineAppNoticeHtml(uuid, {
+                appName: options.name,
+                appTitle: title,
+                remoteHost,
+                filePath: nativeFilePath,
+                icon: resolvedIcon,
+            });
+        }
 
         // open window
         el_win = UIWindow({
             element_uuid: uuid,
             title: title,
-            ...(isBuiltinEditor
+            ...(nativeBodyContent !== undefined
                 ? {
-                    body_content: getBuiltinEditorHtml(uuid),
+                    body_content: nativeBodyContent,
                     body_css: {
                         display: 'flex',
                         'flex-direction': 'column',
@@ -733,6 +884,7 @@ const runLaunch = async (options) => {
             left: left,
             height: window_height,
             width: window_width,
+            center: center_window,
             app: options.name,
             iframe_credentialless: credentialless,
             // The file this instance was launched to open, stamped on the
@@ -748,6 +900,9 @@ const runLaunch = async (options) => {
             is_fullpage: options.is_fullpage,
             ...(options.pseudonym ? { pseudonym: options.pseudonym } : {}),
             ...window_options,
+            ...(nativeAppKind === 'offline-cloud' || nativeAppKind === 'viewer' || nativeAppKind === 'player'
+                ? { is_maximized: false, is_fullpage: false }
+                : {}),
             is_resizable: window_resizable,
             has_head: has_head,
             update_window_url: update_window_url,
@@ -766,6 +921,35 @@ const runLaunch = async (options) => {
         if ( options.name !== 'explorer' ) {
             record_app_open(app_info);
         }
+
+        el_win = Promise.resolve(el_win).then((el) => {
+            if ( nativeAppKind === 'editor' ) {
+                mountBuiltinEditor(el, {
+                    filePath: nativeFilePath,
+                    fileUid: file_signature?.uid ?? options.file_uid ?? null,
+                    appInstanceID: uuid,
+                });
+            } else if ( nativeAppKind === 'viewer' ) {
+                mountBuiltinViewer(el, {
+                    filePath: nativeFilePath,
+                    fileUid: file_signature?.uid ?? options.file_uid ?? null,
+                    appInstanceID: uuid,
+                });
+            } else if ( nativeAppKind === 'player' ) {
+                mountBuiltinPlayer(el, {
+                    filePath: nativeFilePath,
+                    fileUid: file_signature?.uid ?? options.file_uid ?? null,
+                    appInstanceID: uuid,
+                });
+            } else if ( nativeAppKind === 'offline-cloud' ) {
+                mountOfflineAppNotice(el, {
+                    filePath: nativeFilePath,
+                    appName: options.name,
+                    appTitle: title,
+                });
+            }
+            return el;
+        });
     }
 
     const el = await el_win;
@@ -773,13 +957,14 @@ const runLaunch = async (options) => {
 
     if (
         options.name === 'editor' ||
+        options.name === 'code' ||
+        options.name === 'notepad' ||
+        options.name === 'viewer' ||
+        options.name === 'player' ||
+        options.name === 'music' ||
+        options.name === 'music-player' ||
         app_info?.index_url === `${BUILTIN_PREFIX}editor`
     ) {
-        mountBuiltinEditor(el, {
-            filePath: options.file_path ?? file_signature?.path ?? null,
-            fileUid: file_signature?.uid ?? options.file_uid ?? null,
-            appInstanceID: uuid,
-        });
         endLaunchTransaction(interactiveTransaction, 'ipc-attached');
         interactiveTransaction = undefined;
     }

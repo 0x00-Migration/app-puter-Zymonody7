@@ -166,6 +166,29 @@ test('full Puter lifecycle: signup, file CRUD, built-in editor, 2-window sync, 4
         const badRes = await acde.action('puter', 'read_file', { path: '~/Projects/does-not-exist-12345.txt' });
         expect(badRes).toMatchObject({ error: { code: 'fs_error' } });
 
+        // 11. Verify remote *.puter.com apps (PDF) show clean non-maximized offline notice & close cleanly
+        await win.getByRole('link', { name: 'Apps' }).click();
+        const pdfTile = win.locator('.myapps-tile[data-app-name="pdf"]').first();
+        await expect(pdfTile).toBeVisible({ timeout: 10_000 });
+        await pdfTile.click();
+
+        const pdfDialog = win.getByRole('dialog', { name: 'PDF offline notice' });
+        await expect(pdfDialog).toBeVisible({ timeout: 10_000 });
+        await expect(pdfDialog).not.toContainText('Failed to fetch');
+        await expect(pdfDialog).toContainText('Offline in Standalone Mode');
+        await expect(win.locator('.window[data-app="pdf"]')).toHaveAttribute('data-is_maximized', '0');
+        await pdfDialog.getByRole('button', { name: 'Close', exact: true }).click();
+        await expect(pdfDialog).not.toBeVisible({ timeout: 5_000 });
+
+        // 12. Verify Home tab & Open Desktop work cleanly without 404s or white screens
+        await win.getByRole('link', { name: 'Home' }).click();
+        await expect(win.getByRole('heading', { name: 'Open Desktop' })).toBeVisible({ timeout: 10_000 });
+        await win.locator('.bento-desktop').click();
+        const desktopExplorer = win.locator('.window[data-app="explorer"]').first();
+        await expect(desktopExplorer).toBeVisible({ timeout: 10_000 });
+        await win.evaluate("(() => { const w = document.querySelector('.window[data-app=\"explorer\"]'); if (w && window.$) window.$(w).close(); return true; })()");
+        await expect(desktopExplorer).not.toBeVisible({ timeout: 5_000 });
+
         // Verify zero page console errors
         const consoleRes = await acde.console({ level: 'errors' });
         const fatalErrors = (consoleRes.entries || []).filter(

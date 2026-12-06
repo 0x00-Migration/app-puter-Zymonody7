@@ -299,11 +299,40 @@ Please try recreating the link.`);
         // get a list of suggested apps for this file type.
         let suggested_apps = open_item_meta?.suggested_apps ?? await window.suggest_apps_for_fsentry({ uid: fsuid, path: fspath });
 
+        const ext = path.extname(item_path).replace(/^\./, '').toLowerCase();
+        const IMAGE_FALLBACK_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif']);
+        const MEDIA_FALLBACK_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'aac', 'm4a', 'opus', 'mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v']);
+
         //---------------------------------------------
-        // No suitable apps, ask if user would like to
-        // download
+        // No suitable apps, use native viewer/player for media or ask to download
         //---------------------------------------------
         if ( suggested_apps.length === 0 ) {
+            if ( IMAGE_FALLBACK_EXTS.has(ext) ) {
+                const launch_promise = launch_app({
+                    name: 'viewer',
+                    file_path: item_path,
+                    window_title: path.basename(item_path),
+                    file_uid: fsuid,
+                    maximized: false,
+                    newTab: take_tab(),
+                    trigger: 'file_open',
+                });
+                if ( target_file_uid ) launch_promise.finally(() => launching_file_uids.delete(target_file_uid));
+                return;
+            }
+            if ( MEDIA_FALLBACK_EXTS.has(ext) ) {
+                const launch_promise = launch_app({
+                    name: 'player',
+                    file_path: item_path,
+                    window_title: path.basename(item_path),
+                    file_uid: fsuid,
+                    maximized: false,
+                    newTab: take_tab(),
+                    trigger: 'file_open',
+                });
+                if ( target_file_uid ) launch_promise.finally(() => launching_file_uids.delete(target_file_uid));
+                return;
+            }
             // Not launching after all — lift the in-flight guard, and don't
             // leave a blank tab open behind the prompt.
             if ( target_file_uid ) launching_file_uids.delete(target_file_uid);

@@ -70,6 +70,31 @@ const launchingSites = new Set();
  *   leaving the click to the caller's fallback
  */
 export function openSiteInNewTab (siteUrl) {
+    if ( typeof window.__acdeOpenNewWindow === 'function' || window.location?.hostname === 'acde.local' ) {
+        let parsedUrl = null;
+        try {
+            parsedUrl = new URL(siteUrl);
+        } catch { /* ignore */ }
+        if ( siteUrl === DESKTOP_URL || parsedUrl?.hostname === 'desktop.puter.com' ) {
+            if ( typeof window.acdeOpenExplorerWindow === 'function' ) {
+                return Promise.resolve(window.acdeOpenExplorerWindow());
+            }
+            return launch_app({ name: 'explorer', maximized: false, trigger: 'app_icon' });
+        }
+        if ( parsedUrl && parsedUrl.origin !== window.location.origin ) {
+            return launch_app({
+                name: parsedUrl.hostname,
+                app_obj: {
+                    name: parsedUrl.hostname,
+                    title: parsedUrl.hostname,
+                    index_url: siteUrl,
+                    maximize_on_start: false,
+                },
+                maximized: false,
+                trigger: 'app_icon',
+            });
+        }
+    }
     if ( launchingSites.has(siteUrl) ) return Promise.resolve();
     // Without 'noopener': the site's SDK asks this tab for its token.
     const tab = window.open('', '_blank');

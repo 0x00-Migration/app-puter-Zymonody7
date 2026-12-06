@@ -295,8 +295,9 @@ const TabHome = {
         h += '</div>';
 
         // Open Desktop card (spans full width, links to the desktop interface)
+        const isDopameRuntime = typeof window.__acdeOpenNewWindow === 'function' || window.location?.hostname === 'acde.local';
         h +=
-            `<a href="${html_encode(DESKTOP_URL)}" target="_blank" rel="noopener" class="bento-card bento-desktop allow-native-ctxmenu">`;
+            `<a href="${isDopameRuntime ? '#files' : html_encode(DESKTOP_URL)}"${isDopameRuntime ? '' : ' target="_blank" rel="noopener"'} class="bento-card bento-desktop allow-native-ctxmenu">`;
         h +=
             '<div class="bento-card-fancy-icon bento-card-fancy-icon-desktop">';
         h +=
@@ -394,7 +395,11 @@ const TabHome = {
             const appName = $(this).attr('data-app-name');
             const targetLink = $(this).attr('data-target-link');
             if (targetLink && targetLink !== '') {
-                window.open(targetLink, '_blank', 'noopener,noreferrer');
+                if (typeof window.__acdeOpenNewWindow === 'function' || window.location?.hostname === 'acde.local') {
+                    openSiteInNewTab(targetLink);
+                } else {
+                    window.open(targetLink, '_blank', 'noopener,noreferrer');
+                }
             } else if (appName) {
                 openAppInNewTab(appName);
             }
@@ -404,6 +409,15 @@ const TabHome = {
         // stays a plain link.
         $el_window.on('click', '.bento-desktop', function (e) {
             if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+            if (typeof window.__acdeOpenNewWindow === 'function' || window.location?.hostname === 'acde.local') {
+                e.preventDefault();
+                if (typeof window.acdeOpenExplorerWindow === 'function') {
+                    window.acdeOpenExplorerWindow();
+                } else {
+                    openAppInNewTab('explorer');
+                }
+                return;
+            }
             if (openSiteInNewTab(DESKTOP_URL)) e.preventDefault();
         });
 
@@ -551,10 +565,10 @@ const TabHome = {
                     signal: AbortSignal.timeout?.(PLAN_REQUEST_TIMEOUT_MS),
                 },
             );
-            noBilling = resp.status === 404;
             // A refusal is not a free plan: a seat owing a password change 403s.
-            if (!resp.ok && !noBilling) return;
-            const data = noBilling ? null : await resp.json();
+            if (!resp.ok && resp.status !== 404) return;
+            const data = resp.status === 404 ? null : await resp.json();
+            noBilling = resp.status === 404 || data?.plan === 'local';
             subscription = data?.subscription ?? null;
         } catch (e) {
             console.error('Failed to load plan data:', e);
