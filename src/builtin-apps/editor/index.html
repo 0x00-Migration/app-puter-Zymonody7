@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Text Editor</title>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --bg: #ffffff;
+            --bg-toolbar: #f5f7fa;
+            --fg: #18202c;
+            --muted: #5a6577;
+            --border: #dce2ea;
+            --accent: #2563eb;
+            --accent-fg: #ffffff;
+            --danger: #b91c1c;
+            --success: #15803d;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #181c24;
+                --bg-toolbar: #202632;
+                --fg: #edf2f7;
+                --muted: #94a3b8;
+                --border: #2f3747;
+                --accent: #3b82f6;
+            }
+        }
+        * { box-sizing: border-box; }
+        html, body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            width: 100%;
+            font-family: system-ui, -apple-system, sans-serif;
+            background: var(--bg);
+            color: var(--fg);
+            display: flex;
+            flex-direction: column;
+        }
+        .toolbar {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 12px;
+            background: var(--bg-toolbar);
+            border-bottom: 1px solid var(--border);
+            flex-wrap: wrap;
+        }
+        .toolbar button {
+            appearance: none;
+            border: 1px solid var(--border);
+            background: var(--bg);
+            color: var(--fg);
+            padding: 5px 12px;
+            border-radius: 6px;
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+        }
+        .toolbar button:hover:not(:disabled) {
+            border-color: var(--accent);
+        }
+        .toolbar button.primary {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: var(--accent-fg);
+        }
+        .toolbar button:disabled {
+            opacity: 0.5;
+            cursor: default;
+        }
+        .file-info {
+            margin-left: auto;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 13px;
+            color: var(--muted);
+        }
+        .file-name {
+            font-weight: 600;
+            color: var(--fg);
+        }
+        .status-badge {
+            font-size: 12px;
+            padding: 2px 8px;
+            border-radius: 999px;
+            border: 1px solid var(--border);
+        }
+        .status-badge.saved {
+            color: var(--success);
+            border-color: var(--success);
+        }
+        .status-badge.dirty {
+            color: var(--accent);
+            border-color: var(--accent);
+        }
+        .status-badge.error {
+            color: var(--danger);
+            border-color: var(--danger);
+        }
+        .banner {
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 6px 12px;
+            background: rgba(37, 99, 235, 0.12);
+            border-bottom: 1px solid var(--accent);
+            font-size: 13px;
+        }
+        .banner.visible {
+            display: flex;
+        }
+        .editor-wrap {
+            flex: 1;
+            display: flex;
+            min-height: 0;
+        }
+        textarea#editor-textarea {
+            flex: 1;
+            width: 100%;
+            height: 100%;
+            resize: none;
+            border: none;
+            outline: none;
+            padding: 16px;
+            margin: 0;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 14px;
+            line-height: 1.55;
+            background: var(--bg);
+            color: var(--fg);
+            tab-size: 4;
+        }
+        .statusbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 4px 12px;
+            font-size: 12px;
+            color: var(--muted);
+            background: var(--bg-toolbar);
+            border-top: 1px solid var(--border);
+        }
+    </style>
+</head>
+<body>
+    <header class="toolbar" role="toolbar" aria-label="Editor toolbar">
+        <button type="button" id="btn-new" aria-label="New file">New</button>
+        <button type="button" id="btn-open" aria-label="Open file">Open</button>
+        <button type="button" id="btn-save" class="primary" aria-label="Save file">Save</button>
+        <button type="button" id="btn-reload" aria-label="Reload file" disabled>Reload</button>
+        <div class="file-info">
+            <span class="file-name" id="file-name">Untitled.txt</span>
+            <span class="status-badge" id="status-badge" role="status" aria-live="polite">Ready</span>
+        </div>
+    </header>
+    <div class="banner" id="external-banner" role="alert">
+        <span>This file was updated in another window.</span>
+        <button type="button" id="btn-banner-reload">Reload from disk</button>
+    </div>
+    <main class="editor-wrap">
+        <textarea
+            id="editor-textarea"
+            aria-label="Text editor content"
+            placeholder="Start typing or open a file..."
+            spellcheck="false"
+        ></textarea>
+    </main>
+    <footer class="statusbar">
+        <span id="file-path">Unsaved buffer</span>
+        <span id="stats">Lines: 1 | Words: 0 | Chars: 0</span>
+    </footer>
+
+    <script src="/puter.js/v2"></script>
+    <script>
+        (function () {
+            const textarea = document.getElementById('editor-textarea');
+            const btnNew = document.getElementById('btn-new');
+            const btnOpen = document.getElementById('btn-open');
+            const btnSave = document.getElementById('btn-save');
+            const btnReload = document.getElementById('btn-reload');
+            const btnBannerReload = document.getElementById('btn-banner-reload');
+            const externalBanner = document.getElementById('external-banner');
+            const fileNameEl = document.getElementById('file-name');
+            const filePathEl = document.getElementById('file-path');
+            const statusEl = document.getElementById('status-badge');
+            const statsEl = document.getElementById('stats');
+
+            let currentItem = null;
+            let currentPath = null;
+            let currentName = 'Untitled.txt';
+            let savedContent = '';
+            let dirty = false;
+            let saving = false;
+
+            function setStatus(text, kind) {
+                statusEl.textContent = text;
+                statusEl.className = 'status-badge' + (kind ? ' ' + kind : '');
+            }
+
+            function updateStats() {
+                const val = textarea.value;
+                const lines = val.length === 0 ? 1 : val.split('\n').length;
+                const words = val.trim() ? val.trim().split(/\s+/).length : 0;
+                statsEl.textContent = `Lines: ${lines} | Words: ${words} | Chars: ${val.length}`;
+            }
+
+            function updateHeader() {
+                fileNameEl.textContent = currentName + (dirty ? ' *' : '');
+                filePathEl.textContent = currentPath || 'Unsaved buffer';
+                btnReload.disabled = !currentPath;
+                if (typeof puter !== 'undefined' && puter.ui && typeof puter.ui.setWindowTitle === 'function') {
+                    try {
+                        puter.ui.setWindowTitle((dirty ? '* ' : '') + currentName + ' - Text Editor');
+                    } catch (_) {}
+                }
+            }
+
+            async function loadItem(item) {
+                if (!item) return;
+                setStatus('Loading...', '');
+                try {
+                    let content = '';
+                    if (typeof item.read === 'function') {
+                        const blob = await item.read();
+                        content = typeof blob === 'string' ? blob : await blob.text();
+                    } else if (item.path) {
+                        const blob = await puter.fs.read(item.path);
+                        content = typeof blob === 'string' ? blob : await blob.text();
+                    }
+                    currentItem = item;
+                    currentPath = item.path || null;
+                    currentName = item.name || (currentPath ? currentPath.split('/').pop() : 'Untitled.txt');
+                    savedContent = content;
+                    textarea.value = content;
+                    dirty = false;
+                    externalBanner.classList.remove('visible');
+                    updateHeader();
+                    updateStats();
+                    setStatus('Loaded', 'saved');
+                } catch (err) {
+                    setStatus('Load failed: ' + (err?.message || err), 'error');
+                }
+            }
+
+            async function reloadCurrent() {
+                if (!currentPath) return;
+                setStatus('Reloading...', '');
+                try {
+                    const blob = await puter.fs.read(currentPath);
+                    const content = typeof blob === 'string' ? blob : await blob.text();
+                    savedContent = content;
+                    textarea.value = content;
+                    dirty = false;
+                    externalBanner.classList.remove('visible');
+                    updateHeader();
+                    updateStats();
+                    setStatus('Reloaded', 'saved');
+                } catch (err) {
+                    setStatus('Reload failed: ' + (err?.message || err), 'error');
+                }
+            }
+
+            async function saveCurrent() {
+                if (saving) return;
+                saving = true;
+                btnSave.disabled = true;
+                setStatus('Saving...', '');
+                try {
+                    const content = textarea.value;
+                    if (currentPath) {
+                        await puter.fs.write(currentPath, content, { overwrite: true });
+                    } else if (currentItem && typeof currentItem.write === 'function') {
+                        await currentItem.write(content);
+                    } else {
+                        const created = await puter.ui.showSaveFilePicker(content, currentName);
+                        if (!created) {
+                            setStatus('Cancelled', '');
+                            return;
+                        }
+                        currentItem = created;
+                        currentPath = created.path;
+                        currentName = created.name || currentName;
+                    }
+                    savedContent = content;
+                    dirty = false;
+                    externalBanner.classList.remove('visible');
+                    updateHeader();
+                    setStatus('Saved', 'saved');
+                } catch (err) {
+                    setStatus('Save failed: ' + (err?.message || err), 'error');
+                } finally {
+                    saving = false;
+                    btnSave.disabled = false;
+                }
+            }
+
+            textarea.addEventListener('input', () => {
+                dirty = textarea.value !== savedContent;
+                updateHeader();
+                updateStats();
+                setStatus(dirty ? 'Unsaved changes' : 'Saved', dirty ? 'dirty' : 'saved');
+            });
+
+            textarea.addEventListener('keydown', (e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                    e.preventDefault();
+                    saveCurrent();
+                } else if (e.key === 'Tab') {
+                    e.preventDefault();
+                    const start = textarea.selectionStart;
+                    const end = textarea.selectionEnd;
+                    textarea.value = textarea.value.slice(0, start) + '    ' + textarea.value.slice(end);
+                    textarea.selectionStart = textarea.selectionEnd = start + 4;
+                    textarea.dispatchEvent(new Event('input'));
+                }
+            });
+
+            btnNew.addEventListener('click', () => {
+                currentItem = null;
+                currentPath = null;
+                currentName = 'Untitled.txt';
+                savedContent = '';
+                textarea.value = '';
+                dirty = false;
+                externalBanner.classList.remove('visible');
+                updateHeader();
+                updateStats();
+                setStatus('Ready', '');
+                textarea.focus();
+            });
+
+            btnOpen.addEventListener('click', async () => {
+                try {
+                    const item = await puter.ui.showOpenFilePicker();
+                    if (item) await loadItem(item);
+                } catch (err) {
+                    setStatus('Open failed: ' + (err?.message || err), 'error');
+                }
+            });
+
+            btnSave.addEventListener('click', saveCurrent);
+            btnReload.addEventListener('click', reloadCurrent);
+            btnBannerReload.addEventListener('click', reloadCurrent);
+
+            if (typeof puter !== 'undefined' && puter.ui && typeof puter.ui.onLaunchedWithItems === 'function') {
+                puter.ui.onLaunchedWithItems(async (items) => {
+                    if (Array.isArray(items) && items.length > 0) {
+                        await loadItem(items[0]);
+                    }
+                });
+            }
+
+            // Watch for external edits if puter.fs.on is available
+            if (typeof puter !== 'undefined' && puter.fs && typeof puter.fs.on === 'function') {
+                try {
+                    puter.fs.on('change', (ev) => {
+                        if (currentPath && ev && ev.path === currentPath && !saving) {
+                            if (!dirty) {
+                                reloadCurrent();
+                            } else {
+                                externalBanner.classList.add('visible');
+                            }
+                        }
+                    });
+                } catch (_) {}
+            }
+
+            updateHeader();
+            updateStats();
+        })();
+    </script>
+</body>
+</html>
