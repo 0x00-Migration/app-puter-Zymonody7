@@ -199,6 +199,16 @@ async function build (options) {
     for ( const to_copy of copy_these ) {
         recursive_copy(path.join(__dirname, 'src', to_copy), path.join(__dirname, 'dist', to_copy));
     }
+
+    const jqUiImagesDir = path.join(__dirname, 'src', 'lib', 'jquery-ui-1.13.2', 'images');
+    if ( fs.existsSync(jqUiImagesDir) ) {
+        recursive_copy(jqUiImagesDir, path.join(__dirname, 'dist', 'images'));
+    }
+
+    const acdeBridgeSrc = path.join(__dirname, 'src', 'acde-bridge.js');
+    if ( fs.existsSync(acdeBridgeSrc) ) {
+        fs.copyFileSync(acdeBridgeSrc, path.join(__dirname, 'dist', 'acde-bridge.js'));
+    }
 }
 
 /**

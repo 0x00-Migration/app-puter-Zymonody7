@@ -29,6 +29,7 @@ export function getBuiltinEditorHtml(instanceId) {
                 <button type="button" class="ed-btn-open" aria-label="Open file by path" style="padding:5px 10px;border-radius:6px;border:1px solid #d1d5db;background:#ffffff;color:#111827;font-size:13px;font-weight:500;cursor:pointer;">Open</button>
                 <button type="button" class="ed-btn-reload" aria-label="Reload file" style="padding:5px 10px;border-radius:6px;border:1px solid #d1d5db;background:#ffffff;color:#111827;font-size:13px;font-weight:500;cursor:pointer;">Reload</button>
                 <button type="button" class="ed-btn-save" aria-label="Save file" style="padding:5px 14px;border-radius:6px;border:1px solid #2563eb;background:#2563eb;color:#ffffff;font-size:13px;font-weight:600;cursor:pointer;">Save</button>
+                <button type="button" class="ed-btn-close" aria-label="Close editor" style="padding:5px 10px;border-radius:6px;border:1px solid #d1d5db;background:#ffffff;color:#111827;font-size:13px;font-weight:500;cursor:pointer;">Close</button>
             </div>
         </div>
         <div class="ed-external-banner" role="alert" style="display:none;align-items:center;justify-content:space-between;padding:7px 14px;background:#fffbeb;border-bottom:1px solid #fcd34d;color:#92400e;font-size:12.5px;flex-shrink:0;">
@@ -59,6 +60,7 @@ export function mountBuiltinEditor(elWin, opts = {}) {
     const btnOpen = root.querySelector('.ed-btn-open');
     const btnReload = root.querySelector('.ed-btn-reload');
     const btnSave = root.querySelector('.ed-btn-save');
+    const btnClose = root.querySelector('.ed-btn-close');
     const btnBannerReload = root.querySelector('.ed-btn-banner-reload');
 
     let currentPath = opts.filePath || null;
@@ -221,6 +223,13 @@ export function mountBuiltinEditor(elWin, opts = {}) {
     });
 
     btnSave.addEventListener('click', saveCurrent);
+    btnClose?.addEventListener('click', () => {
+        try {
+            $(elWin).close();
+        } catch {
+            elWin?.remove?.();
+        }
+    });
     btnReload.addEventListener('click', () => readPath(currentPath));
     btnBannerReload.addEventListener('click', () => readPath(currentPath));
 

@@ -348,7 +348,8 @@ export function pushSignupScreen (flow, options = {}) {
 
         const reload_on_success = flow.options.reload_on_success;
         const show_email = ! reload_on_success
-            && !! (flow.options.send_confirmation_code || data.user?.requires_email_confirmation);
+            && ! data.user?.email_confirmed
+            && !! (data.user?.requires_email_confirmation ?? flow.options.send_confirmation_code);
         let email_verified = true;
         if ( data.user?.requires_phone_verification || data.user?.requires_card_verification || show_email ) {
             // Hidden, not closed: a sign-in prompt meanwhile joins this flow

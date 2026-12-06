@@ -31,10 +31,12 @@ import { forgetWorkers, forgetWorkersAfterMove } from '../../helpers/trashWorker
 import { reconnectAfterServerDisconnect } from '../../helpers/socketReconnect.js';
 import UIDashboardNotifications from './UIDashboardNotifications.js';
 import UIDashboardContactDialog from './UIDashboardContactDialog.js';
+import launch_app from '../../helpers/launchApp.js';
 import {
     answerNotificationReceipts,
     notificationSocketAcks,
 } from '../../helpers/notificationFeed.js';
+import { installActivityRecorder } from './AcdeFeaturesPanel.js';
 /**
  * Creates and displays the Dashboard window.
  *
@@ -159,6 +161,7 @@ async function UIDashboard (options) {
 
             // User options button at bottom
             h += '<div class="dashboard-user-options">';
+                h += '<button type="button" class="acde-new-window-btn" aria-label="New Window" title="Open a second Puter window" style="width:100%;margin-bottom:8px;padding:7px 10px;border-radius:8px;border:1px solid rgba(128,128,128,0.28);background:rgba(255,255,255,0.72);color:inherit;font-size:12.5px;font-weight:600;cursor:pointer;text-align:center;">+ New Window</button>';
                 // Named by the username even while the collapsed sidebar hides it.
                 h += '<button type="button" class="dashboard-user-btn" aria-haspopup="menu" aria-labelledby="dashboard-user-name">';
                     h += `<div class="dashboard-user-avatar profile-pic" style="background-image: url(${window.user?.profile?.picture || window.icons['profile.svg']})"></div>`;
@@ -200,6 +203,20 @@ async function UIDashboard (options) {
     });
 
     const $el_window = $(el_window);
+    installActivityRecorder();
+
+    window.acdeOpenExplorerWindow = () =>
+        launch_app({
+            name: 'explorer',
+            path: window.dashboard_object?.currentPath || window.home_path,
+            maximized: false,
+        });
+
+    $el_window.find('.acde-new-window-btn').on('click', async () => {
+        if ( typeof window.__acdeOpenNewWindow === 'function' ) {
+            await window.__acdeOpenNewWindow();
+        }
+    });
 
     // The active tab, shown by the class and announced by aria-current.
     const setActiveSidebarItem = ($item) => {
@@ -427,11 +444,22 @@ async function UIDashboard (options) {
         if ( window.UIDashboardFileItem ) {
             window.UIDashboardFileItem(resp);
         }
+        window.dispatchEvent(new CustomEvent('acde-features-refresh'));
     });
 
     window.socket.on('item.removed', async (item) => {
-        if ( item.original_client_socket_id === window.socket.id ) return;
         if ( item.descendants_only ) return;
+        const sameSocket = item.original_client_socket_id === window.socket.id;
+        if ( sameSocket ) {
+            const $containerRows = item.uid
+                ? $(`.item-container .item[data-uid='${item.uid}']`)
+                : $('.item-container .item').filter(function () {
+                    return $(this).attr('data-path') === item.path;
+                });
+            $containerRows.remove();
+            window.dispatchEvent(new CustomEvent('acde-features-refresh'));
+            return;
+        }
         if ( item.is_dir && item.path ) window.dashboard_object?.folderMoved?.(item.path, null);
 
         // Match by uid when present (O(1) attribute selector; uids are UUIDs,
@@ -445,60 +473,67 @@ async function UIDashboard (options) {
         $rows.fadeOut(150, function () {
             remove_row(this);
         });
+        window.dispatchEvent(new CustomEvent('acde-features-refresh'));
     });
 
     window.socket.on('item.renamed', async (item) => {
         // A rename can change a worker's source path.
         forgetWorkers();
-        if ( item.original_client_socket_id === window.socket.id ) return;
+        const sameSocket = item.original_client_socket_id === window.socket.id;
 
-        const $el = $(`.item[data-uid='${item.uid}']`);
-        if ( $el.length === 0 ) return;
+        const $el = sameSocket
+            ? $(`.item-container .item[data-uid='${item.uid}']`)
+            : $(`.item[data-uid='${item.uid}']`);
+        if ( $el.length > 0 ) {
+            // Files-tab rows go through the shared updater, which also refits
+            // the name and keeps the entry their handlers use current.
+            const $fileRows = $el.filter((_, el) => !! window.dashboard_object?.$el_window?.find('.files-tab').get(0)?.contains(el));
+            if ( $fileRows.length ) window.UIDashboardFileItemUpdate?.($fileRows, item);
+            const $others = $el.not($fileRows);
 
-        // Files-tab rows go through the shared updater, which also refits
-        // the name and keeps the entry their handlers use current.
-        const $fileRows = $el.filter((_, el) => !! window.dashboard_object?.$el_window?.find('.files-tab').get(0)?.contains(el));
-        if ( $fileRows.length ) window.UIDashboardFileItemUpdate?.($fileRows, item);
-        const $others = $el.not($fileRows);
+            // Update data attributes (raw values — .attr() stores literally)
+            $others.attr('data-name', item.name);
+            $others.attr('data-path', item.path);
 
-        // Update data attributes (raw values — .attr() stores literally)
-        $others.attr('data-name', item.name);
-        $others.attr('data-path', item.path);
-
-        // Update displayed name
-        $others.find('.item-name').text(item.name);
-        $others.find('.item-name-editor').val(item.name);
+            // Update displayed name
+            $others.find('.item-name').text(item.name);
+            $others.find('.item-name-editor').val(item.name);
+        }
+        window.dispatchEvent(new CustomEvent('acde-features-refresh'));
     });
 
     window.socket.on('item.updated', async (item) => {
         // The owner hears of a rename as an update.
         forgetWorkers();
-        if ( item.original_client_socket_id === window.socket.id ) return;
+        if ( item.original_client_socket_id === window.socket.id ) {
+            window.dispatchEvent(new CustomEvent('acde-features-refresh'));
+            return;
+        }
 
         // A file picker lists its folder again itself; re-sorted here, its
         // row would land in the Files tab.
         const $el = $(`.item[data-uid='${item.uid}']`).not('.file-picker .item');
-        if ( $el.length === 0 ) return;
-
-        // Delegate to the shared row updater (defined in TabFiles.init) so
-        // this handler can't drift from renderItem's conventions — an inline
-        // copy here once showed trashed items' raw UID instead of their
-        // original name.
-        window.UIDashboardFileItemUpdate?.($el, item);
+        if ( $el.length > 0 ) {
+            window.UIDashboardFileItemUpdate?.($el, item);
+        }
+        window.dispatchEvent(new CustomEvent('acde-features-refresh'));
     });
 
     window.socket.on('item.added', async (item) => {
         if ( !item || Object.keys(item).length === 0 ) return;
-        if ( item.original_client_socket_id === window.socket.id ) return;
+        const sameSocket = item.original_client_socket_id === window.socket.id;
 
-        if ( window.UIDashboardFileItem ) {
+        if ( !sameSocket && window.UIDashboardFileItem ) {
             window.UIDashboardFileItem(item);
         }
 
         // The Files tab above is the dashboard's own listing; file dialogs and
         // explorer windows opened over the dashboard are plain UIWindow item
         // containers and need the same update the desktop gives them.
-        await apply_item_added_to_containers(item);
+        if ( !sameSocket || $(`.item-container .item[data-uid='${item.uid}']`).length === 0 ) {
+            await apply_item_added_to_containers(item);
+        }
+        window.dispatchEvent(new CustomEvent('acde-features-refresh'));
     });
 
     // Apply initial route from URL - activate the correct tab

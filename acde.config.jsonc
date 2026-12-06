@@ -8,7 +8,82 @@
   "size": [1280, 800],
   "multiple": true,
   "heapMb": 512,
-  "capabilities": {},
+  "requests": ["open-window"],
+  "capabilities": {
+    "open": ["puter"]
+  },
+  "actions": [
+    {
+      "name": "list_files",
+      "description": "List files and folders inside a Puter directory path (defaults to home ~).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string", "description": "Directory path (e.g. ~, ~/Documents, /alice/MyWork)" }
+        }
+      },
+      "annotations": { "readOnly": true, "toolRisk": "readOnly" }
+    },
+    {
+      "name": "create_folder",
+      "description": "Create a new folder in the user's Puter filesystem.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["path"],
+        "properties": {
+          "path": { "type": "string", "description": "Folder path to create (e.g. ~/Projects)" }
+        }
+      }
+    },
+    {
+      "name": "read_file",
+      "description": "Read the text content of a file in Puter.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["path"],
+        "properties": {
+          "path": { "type": "string", "description": "File path to read (e.g. ~/MyWork/notes.txt)" }
+        }
+      },
+      "annotations": { "readOnly": true, "toolRisk": "readOnly" }
+    },
+    {
+      "name": "write_file",
+      "description": "Create or overwrite a text file in Puter and refresh open editor/file views.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["path", "content"],
+        "properties": {
+          "path": { "type": "string", "description": "File path to write" },
+          "content": { "type": "string", "description": "Text content to write" }
+        }
+      }
+    },
+    {
+      "name": "rename_item",
+      "description": "Rename a file or folder in Puter.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["path", "newName"],
+        "properties": {
+          "path": { "type": "string", "description": "Existing file or folder path" },
+          "newName": { "type": "string", "description": "New item name" }
+        }
+      }
+    },
+    {
+      "name": "delete_item",
+      "description": "Delete a file or folder in Puter.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["path"],
+        "properties": {
+          "path": { "type": "string", "description": "File or folder path to delete" }
+        }
+      },
+      "annotations": { "destructive": true, "toolRisk": "destructive" }
+    }
+  ],
   "backend": {
     "entry": "server.ts",
     "port": 3000,

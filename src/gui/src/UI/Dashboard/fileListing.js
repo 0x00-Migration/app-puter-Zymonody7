@@ -224,7 +224,7 @@ export function createFileRow (file, iconResult, { sharedView = false } = {}) {
             <div class="item-modified">${encode(formatRelativeTime(file.modified * 1000, Date.now(), window.locale))}</div>
         </div>
         <div class="col-spacer"></div>
-        <div class="item-more">${icons.more}</div>
+        <div class="item-more" role="button" tabindex="0" aria-label="Actions for ${encode(displayName)}">${icons.more}</div>
     `;
     return row;
 }

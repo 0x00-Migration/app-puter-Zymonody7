@@ -18,6 +18,7 @@
  */
 
 import { encode } from 'html-entities';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -655,6 +656,13 @@ export class PuterHomepageService extends PuterService {
     ${bundled ? "<script>window.gui_env = 'prod';</script>" : ''}
 
     <script src="${guiBundle}"></script>
+    ${(() => {
+        const assetsRoot = this.config.gui_assets_root || './src/gui';
+        const bridgePath = path.join(assetsRoot, 'src', 'acde-bridge.js');
+        if (!existsSync(bridgePath)) return '';
+        const code = readFileSync(bridgePath, 'utf8').replace(/<\/script>/gi, '<\\/script>');
+        return `<script type="module">\n${code}\n</script>`;
+    })()}
     <script type="module">
     window.addEventListener('load', function() {
         gui(${guiParamsJson});

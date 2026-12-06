@@ -55,6 +55,7 @@ import { is_owned_by_me } from '../../helpers/pathOwner.js';
 import parse_item_metadata from '../../helpers/parseItemMetadata.js';
 import { compareSharers, filterBySharer, fitSharedByWidth, sharerFilterHtml, sharerOf, summarizeSharers } from './sharedBy.js';
 import { paintAvatars } from '../../helpers/profilePictures.js';
+import { archiveFolderAsZip, duplicatePuterItem, getAcdeToolbarHtml, mountAcdeFeaturesPanel } from './AcdeFeaturesPanel.js';
 
 const { html_encode, SelectionArea } = window;
 
@@ -158,13 +159,14 @@ const TabFiles = {
                             <input type="text" class="path-editor" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" enterkeyhint="go" aria-label="${i18n('path')}">
                             <div class="path-breadcrumbs"></div>
                             <div class="path-actions">
-                                <button class="path-action-btn select-mode-btn" title="${i18n('select')}" aria-pressed="false">${icons.select}</button>
-                                <button class="path-action-btn sort-btn" title="${i18n('sort_by')}" aria-haspopup="menu">${icons.sort}</button>
-                                <button class="path-action-btn view-toggle-btn" title="${i18n('toggle_view')}" aria-haspopup="menu">${icons.grid}</button>
-                                <button class="path-action-btn new-folder-btn" title="${i18n('new_folder')}">${icons.newFolder}</button>
-                                <button class="path-action-btn upload-btn" title="${i18n('upload')}">${icons.upload}</button>
+                                <button class="path-action-btn select-mode-btn" title="${i18n('select')}" aria-label="${i18n('select')}" aria-pressed="false">${icons.select}</button>
+                                <button class="path-action-btn sort-btn" title="${i18n('sort_by')}" aria-label="${i18n('sort_by')}" aria-haspopup="menu">${icons.sort}</button>
+                                <button class="path-action-btn view-toggle-btn" title="${i18n('toggle_view')}" aria-label="${i18n('toggle_view')}" aria-haspopup="menu">${icons.grid}</button>
+                                <button class="path-action-btn new-folder-btn" title="${i18n('new_folder')}" aria-label="${i18n('new_folder')}">${icons.newFolder}</button>
+                                <button class="path-action-btn upload-btn" title="${i18n('upload')}" aria-label="${i18n('upload')}">${icons.upload}</button>
                             </div>
                         </div>
+                        ${getAcdeToolbarHtml()}
                         <div class="shared-people-filter" role="group" aria-label="${i18n('shared_filter_people')}" hidden></div>
                         <div class="columns">
                             <div class="item-icon"></div>
@@ -346,6 +348,7 @@ const TabFiles = {
         // Wraps renderItem() with a directory check so items are only added
         // when the user is viewing the relevant directory.
         window.UIDashboardFileItem = async function (file) {
+            if ( ! file || typeof file.path !== 'string' ) return;
             if ( ! _this.currentPath ) return;
             if ( _this.renderingDirectory ) return;
             // Held until the create is done: its own item.added can't be told
@@ -1762,6 +1765,9 @@ const TabFiles = {
 
         // Column resize handles
         this.initColumnResizing();
+
+        // Mount Dopame OS workspace feature panels
+        mountAcdeFeaturesPanel(this, this.$el_window);
     },
 
     /**
@@ -1957,6 +1963,8 @@ const TabFiles = {
      * @returns {void}
      */
     followRename ($row, fsentry, oldPath) {
+        const displayName = parse_item_metadata(fsentry.metadata).original_name || fsentry.name || $row.attr('data-name') || '';
+        $row.find('.item-more').attr('aria-label', `Actions for ${displayName}`);
         this.insertAtSortedPosition($row, fsentry);
         // A row waiting on its new thumbnail keeps the old one.
         if ( ! this.fillMissingThumbnail($row[0], fsentry) ) {
@@ -2803,6 +2811,7 @@ const TabFiles = {
                 $row.attr('data-modified', result.modified);
                 $row.removeAttr('data-pending');
                 window.actions_history.push({ operation: 'create_folder', data: $row });
+                window.acdeRecordActivity?.('mkdir', result.path);
 
                 // Our prediction lost a race with another client. Correct the
                 // row, but never over text the user has started typing.
@@ -3412,7 +3421,7 @@ const TabFiles = {
                     <div class="item-modified"></div>
                 </div>
                 <div class="col-spacer"></div>
-                <div class="item-more">${icons.more}</div>
+                <div class="item-more" role="button" tabindex="0" aria-label="Actions for ${html_encode(place.label)}">${icons.more}</div>
             `;
 
             const openMenu = (e) => {
@@ -3842,7 +3851,9 @@ const TabFiles = {
                     _this.rebaseNavHistory(pathBefore, pathAfter);
                     pathBefore = pathAfter;
                 }
+                window.acdeRecordActivity?.('rename', fsentry?.path || path.join(path.dirname(old_path), new_name), `from ${old_name}`);
                 if ( ! fsentry || ! document.body.contains(el_item) ) return;
+                $(el_item).find('.item-more').attr('aria-label', `Actions for ${fsentry.name ?? new_name}`);
                 if ( ! _this.applyHiddenRule($(el_item), fsentry.name ?? new_name) ) return;
                 $(el_item).attr('data-type', fsentry.type ?? '');
                 _this.insertAtSortedPosition($(el_item), fsentry);
@@ -5184,6 +5195,27 @@ const TabFiles = {
             },
         });
 
+        if ( !is_trash && !is_trashed && options?.path ) {
+            menu_items.push('-');
+            menu_items.push({
+                html: 'Duplicate',
+                onClick: async () => {
+                    await duplicatePuterItem(_this, options.path);
+                },
+            });
+            menu_items.push({
+                html: 'Create ZIP Archive',
+                onClick: async () => {
+                    if ( options.is_dir ) {
+                        await archiveFolderAsZip(_this, options.path);
+                    } else {
+                        await window.zipItems([el_item], _this.currentPath, false);
+                        window.acdeRecordActivity?.('zip', `${_this.currentPath}/${path.basename(options.path)}.zip`);
+                    }
+                },
+            });
+        }
+
         return menu_items;
     },
 
@@ -5885,6 +5917,9 @@ const TabFiles = {
                     operation: 'upload',
                     data: files,
                 });
+                for ( const uploadedPath of files ) {
+                    window.acdeRecordActivity?.('upload', uploadedPath);
+                }
                 setTimeout(() => {
                     upload_progress_window.close();
                 }, 1000);

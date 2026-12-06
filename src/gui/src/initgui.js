@@ -2745,13 +2745,14 @@ window.initgui = async function (options) {
         const reload_on_success = needs_action;
         if (window.logged_in_users.length > 0) {
             await UIAuthAccountPicker({
+                reload_on_success,
                 redirect_url: needs_action ? window.location.href : undefined,
             });
         } else {
             const resp = await fetch(`${window.gui_origin}/whoarewe`);
             const whoarewe = await resp.json();
             await UIAuthLogin({
-                reload_on_success: !window.embedded_in_popup,
+                reload_on_success,
                 send_confirmation_code: true,
                 show_signup_button: !whoarewe.disable_user_signup,
                 redirect_url: needs_action ? window.location.href : undefined,
@@ -2948,7 +2949,7 @@ window.initgui = async function (options) {
                         $('.captcha-modal').hide();
 
                         await UIAuthSignup({
-                            reload_on_success: !window.embedded_in_popup,
+                            reload_on_success: false,
                             send_confirmation_code: true,
                             page: true,
                         });
