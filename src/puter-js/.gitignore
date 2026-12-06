@@ -91,7 +91,7 @@ out
 
 # Nuxt.js build / generate output
 .nuxt
-dist
+# dist (shipped in backend.files for Dopame OS)
 
 # Gatsby files
 .cache/
